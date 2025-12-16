@@ -1,0 +1,287 @@
+spec:
+  inputs:
+    job-prefix:
+      description: A prefix for the job name
+    job-stage:
+      default: build
+      description: Stage in which to run the job
+    job-tags:
+      type: array
+      description: An array of tags specifying the runners that can run this job
+      default:
+        - buildah
+    job-rules:
+      type: array
+      description: An array of rules to pass to job's `rules:` option
+      default:
+        - when: on_success
+    BUILDAH_IMAGE:
+      description: The buildah image to use
+      default: "registry.example.com/local/buildah:latest"
+    BUILDAH_BUILD_CONTAINERFILE:
+      description: Path to the file to be built. Can be relative to the project root or the build context.
+      default: "Containerfile"
+    BUILDAH_BUILD_BUILD_CONTEXT:
+      description: Path to build context. Defaults to the project root.
+      default: "."
+    BUILDAH_BUILD_ADDITIONAL_BUILD_CONTEXTS:
+      description: Path to additional build contexts. Must be of the from name=value, where name is the short name of the context used to reference it in the Containerfile and value is the path to the context.
+      default: >-
+        ""
+    BUILDAH_ENABLE_PUSH:
+      description: Enable pushing image to the defined registry
+      default: "true"
+    IMAGE_REGISTRY:
+      description: The destination registry for the built image. Use "components/buildah/push" if you need to push to additional registries
+      default: "${CI_REGISTRY}/${CI_PROJECT_PATH}"
+    REGISTRY_USERNAME:
+      description: The username to use for authentication to the registry
+      default: "$CI_REGISTRY_USER"
+    REGISTRY_PASSWORD:
+      description: The password to use for authentication to the registry
+      default: "$CI_REGISTRY_PASSWORD"
+    REGISTRY_AUTH_FILE:
+      description: The name of the variable containing the registry's authentication config file. By default, authentication will be done using username and password
+      default: ""
+    IMAGE_NAME:
+      description: The name of the image. Will be converted to lowercase and spaces converted to underscores
+      default: "$CI_PROJECT_TITLE"
+    DEFAULT_IMAGE_TAGS:
+      description: A newline separated list of tags to add to the built image. Override this variable to "" to disable this behavior
+      default: >-
+        "$CI_COMMIT_SHORT_SHA"
+        "$CI_COMMIT_REF_NAME"
+    EXTRA_IMAGE_TAGS:
+      description: A newline separated list of additional tags to add to built image. These will be concatenated with the value of DEFAULT_IMAGE_TAGS. Each value must be enclosed in double quotes.
+      default: >-
+        ""
+    IMAGE_DESCRIPTION:
+      description: The image description
+      default: "$CI_PROJECT_DESCRIPTION"
+    IMAGE_VERSION:
+      description: The version of the software packaged in the image
+      default: "$CI_COMMIT_SHA"
+    IMAGE_REF_NAME:
+      description: The image ref name
+      default: "$CI_COMMIT_REF_NAME"
+    DEFAULT_IMAGE_LABELS:
+      description: A newline separated list of best-practice labels to add to the built image. Override this variable to "" to disable this behavior
+      default: >-
+        "org.opencontainers.image.vendor=$CI_SERVER_URL/$GITLAB_USER_LOGIN"
+        "org.opencontainers.image.authors=$CI_SERVER_URL/$GITLAB_USER_LOGIN"
+        "org.opencontainers.image.revision=$CI_COMMIT_SHA"
+        "org.opencontainers.image.source=$CI_PROJECT_URL"
+        "org.opencontainers.image.documentation=$CI_PROJECT_URL"
+        "org.opencontainers.image.licenses=$CI_PROJECT_URL"
+        "org.opencontainers.image.url=$CI_PROJECT_URL"
+        "vcs-url=$CI_PROJECT_URL"
+        "com.gitlab.ci.user=$CI_SERVER_URL/$GITLAB_USER_LOGIN"
+        "com.gitlab.ci.email=$GITLAB_USER_EMAIL"
+        "com.gitlab.ci.tagorbranch=$CI_COMMIT_REF_NAME"
+        "com.gitlab.ci.pipelineurl=$CI_PIPELINE_URL"
+        "com.gitlab.ci.commiturl=$CI_PROJECT_URL/commit/$CI_COMMIT_SHA"
+        "com.gitlab.ci.cijoburl=$CI_JOB_URL"
+        "com.gitlab.ci.mrurl=$CI_PROJECT_URL/-/merge_requests/$CI_MERGE_REQUEST_ID"
+    EXTRA_IMAGE_LABELS:
+      description: A newline separated list of additional labels to add to the built image. These will concatenated with the value of DEFAULT_IMAGE_LABELS. Each label must be enclosed in double quotes.
+      default: >-
+        ""
+    BUILDAH_STORAGE_DRIVER:
+      description: The storage driver to be used by buildah. Corresponds to `--storage-driver`
+      default: "vfs"
+      options: ["vfs", "overlay"]
+    BUILDAH_BUILD_CACHE_ARGS:
+      description: Enable caching of intermediate layers to remote repository. Override to "" to disable caching
+      default: >-
+        "--layers"
+        "--cache-from ${CI_REGISTRY}/${CI_PROJECT_PATH}/${IMAGE_NAME}"
+        "--cache-to ${CI_REGISTRY}/${CI_PROJECT_PATH}/${IMAGE_NAME}"
+    BUILDAH_BUILD_FORMAT:
+      description: The image format buildah should output. Corresponds to `--format`
+      default: "oci"
+      options: ["oci", "docker"]
+    BUILDAH_BUILD_ISOLATION:
+      description: The isolation method used by buildah. Corresponds to `--isolation`
+      default: "chroot"
+      options: ["oci", "rootless", "chroot"]
+    BUILDAH_BUILD_BUILD_ARGS:
+      description: A newline separated list of build arguments to pass to buildah build using --build-arg if using a Containerfile that requires `ARG` values. Use the form "KEY=VALUE". Each value must be enclosed in double quotes.
+      default: >-
+        ""
+    BUILDAH_EXTRA_ARGS:
+      description: A newline separated list of extra arguments to pass to buildah
+      default: >-
+        ""
+    BUILDAH_BUILD_EXTRA_ARGS:
+      description: A newline separated list of extra arguments to pass to buildah build
+      default: >-
+        ""
+    BUILDAH_PUSH_EXTRA_ARGS:
+      description: A newline separated list of extra arguments to pass to buildah push
+      default: >-
+        ""
+    CI_COMPONENT_DEBUG:
+      default: "false"
+      description: Set to "true" to enable debug logging
+
+---
+
+"$[[ inputs.job-prefix | expand_vars ]]-buildah-build":
+  image:
+    name: "$[[ inputs.BUILDAH_IMAGE | expand_vars ]]"
+  stage: "$[[ inputs.job-stage ]]"
+  tags: "$[[ inputs.job-tags ]]"
+  rules: "$[[ inputs.job-rules ]]"
+  interruptible: true
+  script:
+    - |
+      # Set image name early because some variables, like BUILDAH_BUILD_CACHE_ARGS, might depend on a valid image name generated by the following
+      # Replace spaces with underscores and lowercase
+      IMAGE_NAME="$[[ inputs.IMAGE_NAME | expand_vars ]]"
+      if [[ -n "$IMAGE_NAME" ]]; then
+        IMAGE_NAME="$(echo "${IMAGE_NAME}" | tr ' ' '_' | tr '[:upper:]' '[:lower:]')"
+      else
+        echo "IMAGE_NAME not set. Exiting"
+        exit 1
+      fi
+
+      # Set vars from inputs
+      BUILDAH_BUILD_CONTAINERFILE="$[[ inputs.BUILDAH_BUILD_CONTAINERFILE | expand_vars ]]"
+      BUILDAH_BUILD_BUILD_CONTEXT="$[[ inputs.BUILDAH_BUILD_BUILD_CONTEXT | expand_vars ]]"
+      BUILDAH_BUILD_ADDITIONAL_BUILD_CONTEXTS=($[[ inputs.BUILDAH_BUILD_ADDITIONAL_BUILD_CONTEXTS | expand_vars ]]) # array
+      BUILDAH_ENABLE_PUSH="$[[ inputs.BUILDAH_ENABLE_PUSH | expand_vars ]]"
+      IMAGE_REGISTRY="$[[ inputs.IMAGE_REGISTRY | expand_vars ]]"
+      REGISTRY_USERNAME="$[[ inputs.REGISTRY_USERNAME | expand_vars ]]"
+      REGISTRY_PASSWORD="$[[ inputs.REGISTRY_PASSWORD | expand_vars ]]"
+      REGISTRY_AUTH_FILE="$[[ inputs.REGISTRY_AUTH_FILE ]]"
+      DEFAULT_IMAGE_TAGS=($[[ inputs.DEFAULT_IMAGE_TAGS | expand_vars ]]) # array
+      EXTRA_IMAGE_TAGS=($[[ inputs.EXTRA_IMAGE_TAGS | expand_vars ]]) # array
+      IMAGE_DESCRIPTION="$[[ inputs.IMAGE_DESCRIPTION | expand_vars ]]"
+      IMAGE_VERSION="$[[ inputs.IMAGE_VERSION | expand_vars ]]"
+      IMAGE_REF_NAME="$[[ inputs.IMAGE_REF_NAME | expand_vars ]]"
+      DEFAULT_IMAGE_LABELS=($[[ inputs.DEFAULT_IMAGE_LABELS | expand_vars ]]) # array
+      EXTRA_IMAGE_LABELS=($[[ inputs.EXTRA_IMAGE_LABELS | expand_vars ]]) # array
+      BUILDAH_STORAGE_DRIVER="$[[ inputs.BUILDAH_STORAGE_DRIVER | expand_vars ]]"
+      BUILDAH_BUILD_CACHE_ARGS=($[[ inputs.BUILDAH_BUILD_CACHE_ARGS | expand_vars ]]) # array
+      BUILDAH_BUILD_FORMAT="$[[ inputs.BUILDAH_BUILD_FORMAT | expand_vars ]]"
+      BUILDAH_BUILD_ISOLATION="$[[ inputs.BUILDAH_BUILD_ISOLATION | expand_vars ]]"
+      BUILDAH_BUILD_BUILD_ARGS=($[[ inputs.BUILDAH_BUILD_BUILD_ARGS | expand_vars ]]) # array
+      BUILDAH_EXTRA_ARGS=($[[ inputs.BUILDAH_EXTRA_ARGS | expand_vars ]]) # array
+      BUILDAH_BUILD_EXTRA_ARGS=($[[ inputs.BUILDAH_BUILD_EXTRA_ARGS | expand_vars ]]) # array
+      BUILDAH_PUSH_EXTRA_ARGS=($[[ inputs.BUILDAH_PUSH_EXTRA_ARGS | expand_vars ]]) # array
+      CI_COMPONENT_DEBUG="$[[ inputs.CI_COMPONENT_DEBUG | expand_vars ]]"
+
+      if [[ "$CI_DEBUG_TRACE" == "true" || "$CI_COMPONENT_DEBUG" == "true" ]]; then
+        echo "Enabling debug logging; CI_COMPONENT_DEBUG or GitLab's global debug trace variable CI_DEBUG_TRACE has been set"
+        set -xv
+        BUILDAH_LOG_LEVEL="debug"
+      else
+        BUILDAH_LOG_LEVEL="warn"
+      fi
+
+      # Set buildah args
+      BUILDAH_ARGS=("--log-level ${BUILDAH_LOG_LEVEL}" "--storage-driver ${BUILDAH_STORAGE_DRIVER}" "${BUILDAH_EXTRA_ARGS[*]}")
+
+      echo "Generating image metadata..."
+
+      # Concatenate default and extra image labels
+      IMAGE_LABELS=("${DEFAULT_IMAGE_LABELS[@]}" "${EXTRA_IMAGE_LABELS[@]}")
+
+      # Add RFC3339 date
+      BUILD_DATE="$(date --rfc-3339=seconds)"
+      IMAGE_LABELS+=("org.opencontainers.image.created=${BUILD_DATE}")
+
+      # Replace spaces with underscores and lowercase
+      if [[ -n "$IMAGE_NAME" ]]; then
+        IMAGE_NAME="$(echo "${IMAGE_NAME}" | tr ' ' '_' | tr '[:upper:]' '[:lower:]')"
+      else
+        echo "IMAGE_NAME not set. Exiting"
+        exit 1
+      fi
+
+      # Set image name
+      echo "Using image name ${IMAGE_NAME}"
+      IMAGE_LABELS+=("org.opencontainers.image.title=${IMAGE_NAME}")
+
+      # Set image description
+      if [[ -n "$IMAGE_DESCRIPTION" ]]; then
+        IMAGE_LABELS+=("org.opencontainers.image.description=${IMAGE_DESCRIPTION}")
+      fi
+
+      # Set image version
+      if [[ -n "$IMAGE_VERSION" ]]; then
+        echo "Using ${IMAGE_VERSION} as image version"
+        IMAGE_LABELS+=("org.opencontainers.image.version=${IMAGE_VERSION}")
+      fi
+
+      # Set image ref name
+      echo "Using ${IMAGE_REF_NAME} as image ref name"
+      IMAGE_LABELS+=("org.opencontainers.image.ref.name=${IMAGE_REF_NAME}")
+
+      # Prefix labels with --label flag
+      declare -a BUILDAH_BUILD_ARGS # need empty array first to append to it
+      for LABEL in "${IMAGE_LABELS[@]}"; do
+        if [[ -n "$LABEL" ]]; then
+          BUILDAH_BUILD_ARGS+=("--label \"$LABEL\"")
+        fi
+      done
+      echo "Added image labels ${IMAGE_LABELS[*]}"
+
+      # Concatenate default and extra image tags
+      IMAGE_TAGS=("${DEFAULT_IMAGE_TAGS[@]}" "${EXTRA_IMAGE_TAGS[@]}")
+
+      # Add :latest tag if in default branch
+      if [[ "$CI_COMMIT_BRANCH" == "$CI_DEFAULT_BRANCH" ]]; then
+        IMAGE_TAGS+=("latest")
+        echo "We're in the default branch so adding tag 'latest'"
+      fi
+
+      # Iterate over elements of IMAGE_TAGS and ensure they are valid tags
+      # Valid tags contain characters [a-zA-Z0-9] and [.-_], and are limited to 127 characters
+      for TAG in "${!IMAGE_TAGS[@]}"; do
+        IMAGE_TAGS["$TAG"]="$(echo "${IMAGE_TAGS[$TAG]}" | sed 's/[^a-zA-Z0-9\.\_\-]/_/g' | sed '/.*{0,127}/p')"
+      done
+      echo "Added image tags ${IMAGE_TAGS[*]}"
+
+      # Loop over BUILDAH_BUILD_ADDITIONAL_BUILD_CONTEXTS and prefix them with --build-context
+      for ARG in "${BUILDAH_BUILD_ADDITIONAL_BUILD_CONTEXTS[@]}"; do
+        if [[ -n "$ARG" ]]; then
+          BUILDAH_BUILD_ARGS+=("--build-context \"$ARG\"")
+        fi
+      done
+
+      # Loop over BUILDAH_BUILD_BUILD_ARGS and prefix them with --build-arg
+      for ARG in "${BUILDAH_BUILD_BUILD_ARGS[@]}"; do
+        if [[ -n "$ARG" ]]; then
+          BUILDAH_BUILD_ARGS+=("--build-arg \"$ARG\"")
+        fi
+      done
+
+      # Log in to registry
+      echo "Logging into image registry"
+      if [[ -z "$REGISTRY_AUTH_FILE" ]]; then
+        echo "Using password authentication"
+        AUTHFILE="~/auth.json"
+        eval "buildah ${BUILDAH_ARGS[*]} login --authfile ${AUTHFILE} -u ${REGISTRY_USERNAME} --password ${REGISTRY_PASSWORD} ${IMAGE_REGISTRY}"
+      else
+        echo "Using authentication file"
+        AUTHFILE="$REGISTRY_AUTH_FILE"
+      fi
+
+      # Run it!
+      echo "Running buildah ${BUILDAH_ARGS[*]} build --authfile ${AUTHFILE} ${BUILDAH_BUILD_EXTRA_ARGS[*]} --file ${BUILDAH_BUILD_CONTAINERFILE} --tag localhost/${IMAGE_NAME}:$(uname -m) --isolation ${BUILDAH_BUILD_ISOLATION} --format ${BUILDAH_BUILD_FORMAT} ${BUILDAH_BUILD_CACHE_ARGS[*]} ${BUILDAH_BUILD_ARGS[*]} ${BUILDAH_BUILD_BUILD_CONTEXT}"
+      eval "buildah ${BUILDAH_ARGS[*]} build --authfile ${AUTHFILE} ${BUILDAH_BUILD_EXTRA_ARGS[*]} --file ${BUILDAH_BUILD_CONTAINERFILE} --tag localhost/${IMAGE_NAME}:$(uname -m) --isolation ${BUILDAH_BUILD_ISOLATION} --format ${BUILDAH_BUILD_FORMAT} ${BUILDAH_BUILD_CACHE_ARGS[*]} ${BUILDAH_BUILD_ARGS[*]} ${BUILDAH_BUILD_BUILD_CONTEXT}"
+
+      # Print images
+      # eval "buildah ${BUILDAH_ARGS[*]} images"
+
+      # Push it!
+      if [[ "$BUILDAH_ENABLE_PUSH" == "true" ]]; then
+        DESTINATION_IMAGE="${IMAGE_REGISTRY}/${IMAGE_NAME}"
+        for TAG in "${IMAGE_TAGS[@]}"; do
+          if [[ -n "$TAG" ]]; then
+            echo "Pushing image to ${DESTINATION_IMAGE}:${TAG}"
+            eval "buildah ${BUILDAH_ARGS[*]} push --authfile ${AUTHFILE} ${BUILDAH_PUSH_EXTRA_ARGS[*]} localhost/${IMAGE_NAME}:$(uname -m) ${DESTINATION_IMAGE}:${TAG}"
+          fi
+        done
+      fi

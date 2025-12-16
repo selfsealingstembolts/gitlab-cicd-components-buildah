@@ -1,0 +1,100 @@
+.default-rules: &default-rules
+  - if: $CI_PIPELINE_SOURCE == "schedule"
+    when: never
+  - if: $CI_COMMIT_BRANCH
+
+include:
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/build@$CI_COMMIT_SHA
+    inputs:
+      job-prefix: build
+      job-stage: build
+      job-tags:
+        - buildah
+      job-rules: *default-rules
+      BUILDAH_BUILD_CONTAINERFILE: "Containerfile"
+      BUILDAH_ENABLE_PUSH: "true"
+      IMAGE_REGISTRY: "${CI_REGISTRY}/${CI_PROJECT_PATH}"
+      IMAGE_NAME: "$CI_PROJECT_TITLE"
+      DEFAULT_IMAGE_TAGS: ""
+      EXTRA_IMAGE_TAGS: >-
+        "$CI_COMMIT_SHORT_SHA"
+        "build-buildah-build"
+      IMAGE_VERSION: "1.0.0"
+      EXTRA_IMAGE_LABELS: >-
+        "com.gitlab.ci.jobname=build-buildah-build"
+      BUILDAH_STORAGE_DRIVER: "vfs"
+      BUILDAH_BUILD_FORMAT: "oci"
+      BUILDAH_BUILD_ISOLATION: "chroot"
+      BUILDAH_BUILD_BUILD_ARGS: >-
+        "TEST_STRING=Set by GitLab CI"
+      BUILDAH_BUILD_EXTRA_ARGS: >-
+        "--identity-label"
+      BUILDAH_PUSH_EXTRA_ARGS: >-
+        "--tls-verify"
+      CI_COMPONENT_DEBUG: "true"
+
+  - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/push@$CI_COMMIT_SHA
+    inputs:
+      job-prefix: build
+      job-stage: build
+      job-tags:
+        - buildah
+      job-rules:
+        - if: $CI_PIPELINE_SOURCE == "schedule"
+          when: never
+        - if: $CI_COMMIT_BRANCH
+          needs:
+            - "build-buildah-build"
+      PULL_REGISTRY_USERNAME: "$CI_REGISTRY_USER"
+      PULL_REGISTRY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+      PULL_IMAGE_REGISTRY: "${CI_REGISTRY}/${CI_PROJECT_PATH}"
+      PULL_IMAGE_NAME: "$CI_PROJECT_TITLE"
+      PULL_IMAGE_TAG: "build-buildah-build"
+      PUSH_REGISTRY_USERNAME: "$CI_REGISTRY_USER"
+      PUSH_REGISTRY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+      PUSH_IMAGE_REGISTRY: "${CI_REGISTRY}/${CI_PROJECT_PATH}"
+      PUSH_IMAGE_NAME: "$CI_PROJECT_TITLE"
+      PUSH_DEFAULT_IMAGE_TAGS: ""
+      PUSH_EXTRA_IMAGE_TAGS: >-
+        "build-buildah-push"
+      BUILDAH_STORAGE_DRIVER: "vfs"
+      BUILDAH_PULL_EXTRA_ARGS: >-
+        "--tls-verify"
+      BUILDAH_PUSH_EXTRA_ARGS: >-
+        "--tls-verify"
+      CI_COMPONENT_DEBUG: "true"
+
+  - component: $CI_SERVER_FQDN/components/renovate/validate@~latest
+    inputs:
+      job-prefix: "$CI_COMMIT_SHORT_SHA"
+      job-stage: validate
+
+  - component: $CI_SERVER_FQDN/components/renovate/renovate@~latest
+    inputs:
+      job-prefix: "$CI_COMMIT_SHORT_SHA"
+      job-stage: build
+
+  - component: $CI_SERVER_FQDN/components/component-utils/test@~latest
+    inputs:
+      job-prefix: test
+      job-stage: test
+      job-rules: *default-rules
+      COMPONENT_JOB_NAME: "build-buildah-build"
+
+  - component: $CI_SERVER_FQDN/components/component-utils/test@~latest
+    inputs:
+      job-prefix: test
+      job-stage: test
+      job-rules: *default-rules
+      COMPONENT_JOB_NAME: "build-buildah-push"
+
+  - component: $CI_SERVER_FQDN/components/semantic-release/semantic-release@~latest
+    inputs:
+      job-prefix: "$CI_COMMIT_SHORT_SHA"
+      job-stage: release
+      job-rules:
+        - if: $CI_PIPELINE_SOURCE == "schedule"
+          when: never
+        - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+stages: [validate, build, test, release]

@@ -1,0 +1,197 @@
+spec:
+  inputs:
+    job-prefix:
+      description: A prefix for the job name
+    job-stage:
+      default: build
+      description: Stage in which to run the job
+    job-tags:
+      type: array
+      description: An array of tags specifying the runners that can run this job
+      default:
+        - buildah
+    job-rules:
+      type: array
+      description: An array of rules to pass to the job's `rules:` option
+      default:
+        - when: on_success
+    BUILDAH_IMAGE:
+      description: The buildah image to use
+      default: "registry.example.com/local/buildah:latest"
+    PULL_REGISTRY_USERNAME:
+      description: The username to use for authentication to the source registry. By default, it will use the predefined variable $CI_REGISTRY_USER
+      default: "$CI_REGISTRY_USER"
+    PULL_REGISTRY_PASSWORD:
+      description: The password to use for authentication to the source registry. By default, it will use the predefined variable $CI_REGISTRY_PASSWORD
+      default: "$CI_REGISTRY_PASSWORD"
+    PULL_REGISTRY_AUTH_FILE:
+      description: The name of the variable containing the source registry's authentication config file. By default, authentication will be done using username and password
+      default: ""
+    PULL_IMAGE_REGISTRY:
+      description: The registry containing the source image
+      default: "$CI_REGISTRY/$CI_PROJECT_PATH"
+    PULL_IMAGE_NAME:
+      description: The name of the image to pull, without the registry and tag.
+      default: "$$CI_PROJECT_TITLE"
+    PULL_IMAGE_TAG:
+      description: The tag of the image to pull
+      default: "$CI_COMMIT_SHORT_SHA"
+    PUSH_REGISTRY_USERNAME:
+      description: The username to use for authentication to the destination registry. By default, it will use the predefined variable $CI_REGISTRY_USER
+      default: "$CI_REGISTRY_USER"
+    PUSH_REGISTRY_PASSWORD:
+      description: The password to use for authentication to the destination registry. By default, it will use the predefined variable $CI_REGISTRY_PASSWORD
+      default: "$CI_REGISTRY_PASSWORD"
+    PUSH_REGISTRY_AUTH_FILE:
+      description: The name of the variable containing the destination registry's authentication config file. By default, authentication will be done using username and password
+      default: ""
+    PUSH_IMAGE_REGISTRY:
+      description: The destination registry. Only a single registry is supported. By default, it will use GitLab's builtin project container registry
+      default: "$CI_REGISTRY/$CI_PROJECT_PATH"
+    PUSH_IMAGE_NAME:
+      description: The name of the image on the destination registry
+      default: "$CI_PROJECT_TITLE"
+    PUSH_DEFAULT_IMAGE_TAGS:
+      description: A newline separated list of tags to add to the image. By default, it will add the short SHA of the commit that triggered the pipeline, as well as the branch/tag name. Override this variable to "" to disable this behavior
+      default: >-
+        "$CI_COMMIT_SHORT_SHA"
+        "$CI_COMMIT_REF_NAME"
+    PUSH_EXTRA_IMAGE_TAGS:
+      description: A newline separated list of additional tags to add to the image. These will be concatenated with the value of DEFAULT_IMAGE_TAGS. Each value must be enclosed in double quotes.
+      default: >-
+        ""
+    BUILDAH_STORAGE_DRIVER:
+      description: The storage driver to be used by buildah. Corresponds to `--storage-driver`
+      default: "vfs"
+      options: ["vfs", "overlay"]
+    BUILDAH_EXTRA_ARGS:
+      description: A newline separated list of extra arguments to pass to buildah
+      default: >-
+        ""
+    BUILDAH_PULL_EXTRA_ARGS:
+      description: A newline separated list of extra arguments to pass to buildah pull
+      default: >-
+        ""
+    BUILDAH_PUSH_EXTRA_ARGS:
+      description: A newline separated list of extra arguments to pass to buildah push
+      default: >-
+        ""
+    CI_COMPONENT_DEBUG:
+      default: "false"
+      description: Set to "true" to enable debug logging
+
+---
+
+"$[[ inputs.job-prefix | expand_vars ]]-buildah-push":
+  image:
+    name: "$[[ inputs.BUILDAH_IMAGE | expand_vars ]]"
+  stage: "$[[ inputs.job-stage ]]"
+  tags: "$[[ inputs.job-tags ]]"
+  rules: "$[[ inputs.job-rules ]]"
+  script:
+    - |
+      # Set vars from inputs
+      PULL_REGISTRY_USERNAME="$[[ inputs.PULL_REGISTRY_USERNAME | expand_vars ]]"
+      PULL_REGISTRY_PASSWORD="$[[ inputs.PULL_REGISTRY_PASSWORD | expand_vars ]]"
+      PULL_REGISTRY_AUTH_FILE="$[[ inputs.PULL_REGISTRY_AUTH_FILE ]]"
+      PULL_IMAGE_REGISTRY="$[[ inputs.PULL_IMAGE_REGISTRY | expand_vars ]]"
+      PULL_IMAGE_NAME="$[[ inputs.PULL_IMAGE_NAME | expand_vars ]]"
+      PULL_IMAGE_TAG="$[[ inputs.PULL_IMAGE_TAG | expand_vars ]]"
+      PUSH_REGISTRY_USERNAME="$[[ inputs.PUSH_REGISTRY_USERNAME | expand_vars ]]"
+      PUSH_REGISTRY_PASSWORD="$[[ inputs.PUSH_REGISTRY_PASSWORD | expand_vars ]]"
+      PUSH_REGISTRY_AUTH_FILE="$[[ inputs.PUSH_REGISTRY_AUTH_FILE ]]"
+      PUSH_IMAGE_REGISTRY="$[[ inputs.PUSH_IMAGE_REGISTRY | expand_vars ]]"
+      PUSH_IMAGE_NAME="$[[ inputs.PUSH_IMAGE_NAME | expand_vars ]]"
+      PUSH_DEFAULT_IMAGE_TAGS=($[[ inputs.PUSH_DEFAULT_IMAGE_TAGS | expand_vars ]])
+      PUSH_EXTRA_IMAGE_TAGS=($[[ inputs.PUSH_EXTRA_IMAGE_TAGS | expand_vars ]])
+      BUILDAH_STORAGE_DRIVER="$[[ inputs.BUILDAH_STORAGE_DRIVER | expand_vars ]]"
+      BUILDAH_PULL_EXTRA_ARGS=($[[ inputs.BUILDAH_PULL_EXTRA_ARGS | expand_vars ]])
+      BUILDAH_PUSH_EXTRA_ARGS=($[[ inputs.BUILDAH_PUSH_EXTRA_ARGS | expand_vars ]])
+      CI_COMPONENT_DEBUG="$[[ inputs.CI_COMPONENT_DEBUG | expand_vars ]]"
+
+      if [[ "${CI_DEBUG_TRACE}" == "true" || "${CI_COMPONENT_DEBUG}" == "true" ]]; then
+        echo "Enabling debug logging; CI_COMPONENT_DEBUG or GitLab's global debug trace variable CI_DEBUG_TRACE has been set"
+        set -xv
+        BUILDAH_LOG_LEVEL="debug"
+      else
+        BUILDAH_LOG_LEVEL="warn"
+      fi
+
+      # Set buildah args
+      BUILDAH_ARGS=("--log-level ${BUILDAH_LOG_LEVEL}" "--storage-driver ${BUILDAH_STORAGE_DRIVER}" "${BUILDAH_EXTRA_ARGS[*]}")
+
+      echo "Logging into source image registry"
+      if [[ -z "$PULL_REGISTRY_AUTH_FILE" ]]; then
+        echo "Using password authentication"
+        PULL_AUTHFILE="~/pull-auth.json"
+        eval "buildah ${BUILDAH_ARGS[*]} login --authfile ${PULL_AUTHFILE} -u ${PULL_REGISTRY_USERNAME} --password ${PULL_REGISTRY_PASSWORD} ${PULL_IMAGE_REGISTRY}"
+      else
+        echo "Using authentication file"
+        PULL_AUTHFILE="$PULL_REGISTRY_AUTH_FILE"
+      fi
+
+      # Replace spaces with underscores and lowercase
+      if [[ -n "$PULL_IMAGE_NAME" ]]; then
+        PULL_IMAGE_NAME="$(echo "${PULL_IMAGE_NAME}" | tr ' ' '_' | tr '[:upper:]' '[:lower:]')"
+      else
+        echo "PULL_IMAGE_NAME not set. Exiting"
+        exit 1
+      fi
+      echo "Using pull image name ${PULL_IMAGE_NAME}"
+
+      # Create fully-qualified image name
+      if [[ -n "$PULL_IMAGE_REGISTRY" ]]; then
+        SOURCE_IMAGE="${PULL_IMAGE_REGISTRY}/${PULL_IMAGE_NAME}:${PULL_IMAGE_TAG}"
+      else
+        echo "PULL_IMAGE_REGISTRY not set. Exiting"
+        exit 1
+      fi
+
+      # Pull it!
+      echo "Pulling image ${SOURCE_IMAGE}"
+      eval "buildah ${BUILDAH_ARGS[*]} pull --authfile ${PULL_AUTHFILE} ${SOURCE_IMAGE}"
+
+      # Replace spaces with underscores and lowercase
+      if [[ -n "$PUSH_IMAGE_NAME" ]]; then
+        PUSH_IMAGE_NAME="$(echo "${PUSH_IMAGE_NAME}" | tr ' ' '_' | tr '[:upper:]' '[:lower:]')"
+      else
+        echo "PUSH_IMAGE_NAME not set. Exiting"
+        exit 1
+      fi
+      echo "Using push image name ${PUSH_IMAGE_NAME}"
+
+      # Combine default and extra image tags in array
+      PUSH_IMAGE_TAGS=("${PUSH_DEFAULT_IMAGE_TAGS[@]}" "${PUSH_EXTRA_IMAGE_TAGS[@]}")
+      #
+      # Add :latest tag if in default branch
+      if [[ "$CI_COMMIT_BRANCH" == "$CI_DEFAULT_BRANCH" ]]; then
+        PUSH_IMAGE_TAGS+=("latest")
+      fi
+
+      # Iterate over elements of IMAGE_TAGS and ensure they are valid tags
+      # Valid tags contain characters [a-zA-Z0-9] and [.-_], and are limited to 127 characters
+      for TAG in "${!PUSH_IMAGE_TAGS[@]}"; do
+        PUSH_IMAGE_TAGS["$TAG"]="$(echo "${PUSH_IMAGE_TAGS[$TAG]}" | sed 's/[^a-zA-Z0-9\.\_\-]/_/g' | sed '/.*{0,127}/p')"
+      done
+      echo "Added image tags ${PUSH_IMAGE_TAGS[*]}"
+
+
+      # Login to destination registry
+      echo "Logging into destination image registry"
+      if [[ -z "$PUSH_REGISTRY_AUTH_FILE" ]]; then
+        echo "Using password authentication"
+        PUSH_AUTHFILE="~/push-auth.json"
+        eval "buildah ${BUILDAH_ARGS[*]} login --authfile ${PUSH_AUTHFILE} -u ${PUSH_REGISTRY_USERNAME} --password ${PUSH_REGISTRY_PASSWORD} ${PUSH_IMAGE_REGISTRY}"
+      else
+        echo "Using authentication file"
+        PUSH_AUTHFILE="$PUSH_REGISTRY_AUTH_FILE"
+      fi
+
+      # Push it!
+      DESTINATION_IMAGE="${PUSH_IMAGE_REGISTRY}/${PUSH_IMAGE_NAME}"
+      for TAG in "${PUSH_IMAGE_TAGS[@]}"; do
+        if [[ -n "$TAG" ]]; then
+          echo "Pushing ${SOURCE_IMAGE} to ${DESTINATION_IMAGE}:${TAG}"
+          eval "buildah ${BUILDAH_ARGS[*]} push --authfile ${PUSH_AUTHFILE} ${BUILDAH_PUSH_EXTRA_ARGS[*]} ${SOURCE_IMAGE} ${DESTINATION_IMAGE}:${TAG}"
+        fi
+      done
